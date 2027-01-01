@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build PicoRoom EXE and ZIP
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           powershell -ExecutionPolicy Bypass -File .\build.ps1
