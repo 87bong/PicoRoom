@@ -1,0 +1,29 @@
+﻿PicoRoom - Third-Party Open-Source Software Notices
+===================================================
+
+This distribution of PicoRoom incorporates the following third-party
+open-source components. All included components permit commercial use
+and redistribution under their respective licenses.
+
+1. U-2-Net (u2netp.onnx)
+   Source : https://github.com/xuebinqin/U-2-Net
+   Model  : https://github.com/danielgatis/rembg/releases/tag/v0.0.0
+   License: Apache License 2.0 (see LICENSE-Apache-2.0-U2Net.txt)
+   Usage  : Unmodified offline salient object segmentation model.
+
+2. ONNX Runtime Web (onnxruntime-web 1.18.0)
+   Source : https://github.com/microsoft/onnxruntime
+   License: MIT License (see LICENSE-ONNXRuntime.txt)
+   Usage  : Browser/WebView2 WASM inference engine for u2netp.onnx.
+
+3. Microsoft Edge WebView2 SDK (Microsoft.Web.WebView2)
+   Source : https://developer.microsoft.com/en-us/microsoft-edge/webview2/
+   License: Microsoft WebView2 SDK License (see LICENSE-WebView2.txt)
+   Usage  : Embedded desktop web runtime host.
+
+4. LibRaw (via Sdcb.LibRaw.runtime.win64)
+   Source : https://www.libraw.org/
+   License: LGPL 2.1 or CDDL 1.0 (see LICENSE-LGPL-2.1-LibRaw.txt)
+   Usage  : Dynamically linked unmodified shared library (libraw.dll) for
+            decoding camera RAW image formats. Users may replace the DLL
+            with a compatible build of LibRaw.
