@@ -17,14 +17,30 @@ if (-not ((Test-Path $wv2Core) -and (Test-Path $wv2WinForms) -and (Test-Path $wv
   if ($LASTEXITCODE -ne 0) { throw "의존성 다운로드 실패" }
 }
 
-# 2) C# 컴파일러 찾기 (Visual Studio Build Tools 의 최신 Roslyn csc 우선)
-$candidates = @(
-  "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
-  "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\Roslyn\csc.exe",
-  "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\Roslyn\csc.exe",
-  "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
-)
-$csc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+# 2) C# 컴파일러 찾기 (vswhere 우선, Visual Studio 모든 에디션 / Build Tools 호환)
+$csc = $null
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vswhere) {
+  $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\Roslyn\csc.exe' 2>$null | Select-Object -First 1
+  if ($found -and (Test-Path $found)) { $csc = $found }
+}
+if (-not $csc) {
+  $candidates = @(
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2019\Enterprise\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2019\Professional\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles}\Microsoft Visual Studio\2019\Community\MSBuild\Current\Bin\Roslyn\csc.exe",
+    "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2019\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
+  )
+  $csc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if (-not $csc) {
+  $wild = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\*\*\MSBuild\Current\Bin\Roslyn\csc.exe", "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\MSBuild\Current\Bin\Roslyn\csc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($wild) { $csc = $wild.FullName }
+}
 if (-not $csc) { throw "C# 컴파일러(csc.exe)를 찾지 못했습니다. Visual Studio Build Tools 를 설치해 주세요." }
 
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"

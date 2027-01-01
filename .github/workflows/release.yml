@@ -1,0 +1,68 @@
+name: Build and Release PicoRoom
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build PicoRoom EXE and ZIP
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -ExecutionPolicy Bypass -File .\build.ps1
+          if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
+
+          $ver = (Select-String -Path .\src\AppInfo.cs -Pattern 'Version = "([^"]+)"').Matches[0].Groups[1].Value
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "v$ver" }
+          $zip = "dist\PicoRoom_v$ver.zip"
+          if (-not (Test-Path $zip)) { throw "Expected zip not found: $zip" }
+
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ZIP_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          $vjson = Get-Content .\version.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $notesBody = if ($vjson.version -eq $ver -and $vjson.notes) { $vjson.notes } else { "PicoRoom $tag 릴리즈입니다." }
+          $blogUrl = if ($vjson.download_url) { $vjson.download_url } else { "https://blog.naver.com/10hsb04/224539323425" }
+          $md = @"
+          ## PicoRoom $tag
+
+          $notesBody
+
+          ---
+          - **실행 방법:** ``PicoRoom_v$ver.zip`` 압축을 풀고 ``PicoRoom.exe``를 바로 실행하세요. (Windows 10/11 무설치 포터블)
+          - **SmartScreen 안내:** 처음 실행 시 *Windows의 PC 보호* 창이 뜨면 **추가 정보 → 실행**을 클릭하세요.
+          - **사용 가이드 & 문의:** [bONg 블로그 공식 안내 글]($blogUrl)
+          "@
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "release_notes.md"), $md, (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Publish GitHub Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          gh release view $env:TAG 1>$null 2>$null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
+
+          if ($exists) {
+            gh release upload $env:TAG $env:ZIP_PATH --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            gh release edit $env:TAG --title "PicoRoom $env:TAG" --notes-file release_notes.md --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+          } else {
+            gh release create $env:TAG $env:ZIP_PATH --title "PicoRoom $env:TAG" --notes-file release_notes.md --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
