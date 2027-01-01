@@ -31,7 +31,7 @@ namespace PicoRoom
         public const string BlogDisplay = "blog.naver.com/10hsb04";
 
         /// <summary>PicoRoom 공식 블로그 소개글 주소 (발행 후 글 번호까지 넣으세요)</summary>
-        public const string PostUrl = "https://blog.naver.com/10hsb04";
+        public const string PostUrl = "https://blog.naver.com/10hsb04/224539323425";
 
         /// <summary>GitHub 저장소 주소</summary>
         public const string GitHubUrl = "https://github.com/87bong/PicoRoom";
