@@ -118,6 +118,7 @@ const state = {
   showMaskOverlay: false,
 
   // Watermark & Export
+  lastOpenFolder: '',
   watermark: createDefaultWatermark(),
   wmImgEl: null,
   exportCfg: {
@@ -129,6 +130,7 @@ const state = {
     stripExif: true,
     suffix: '_pico',
     folder: '',
+    deleteOriginal: false,
     scope: 'selected' // current | selected | fav | all
   }
 };
@@ -1017,6 +1019,7 @@ function addPhotosToSession(dtos) {
     if (!firstNewId) firstNewId = photo.id;
   }
   renderFilmstrip();
+  if (state.activeTab === 'export') renderRightTab();
   if (!state.activeId && firstNewId) {
     selectPhoto(firstNewId);
   } else if (firstNewId) {
@@ -1087,7 +1090,7 @@ function loadHtmlImage(url) {
   });
 }
 
-function removePhotosByIds(ids) {
+function removePhotosByIds(ids, silent = false) {
   if (!ids || ids.length === 0) return;
   const idSet = new Set(ids);
   const prevIdx = state.photos.findIndex((p) => p.id === state.activeId);
@@ -1118,9 +1121,11 @@ function removePhotosByIds(ids) {
       updateUndoButtons();
       renderRightTab();
     }
+  } else if (state.activeTab === 'export') {
+    renderRightTab();
   }
   renderFilmstrip();
-  showToast(`${removed.length}장의 사진을 목록에서 제거했습니다.`);
+  if (!silent) showToast(`${removed.length}장의 사진을 목록에서 제거했습니다.`);
 }
 
 function renderFilmstrip() {
@@ -2031,6 +2036,12 @@ function renderRightTab() {
 
       ${accHtml('ex_cfg', '내보내기 & 리사이즈 설정', `
         <div class="field-row">
+          <label>저장 폴더</label>
+          <input type="text" id="ex_folder" class="text-input" value="${escapeAttr(getEffectiveExportFolder())}" title="${escapeAttr(getEffectiveExportFolder())}" readonly placeholder="첫 이미지 폴더로 자동 지정" />
+          <button id="ex_pick_folder" class="btn btn-xs">변경</button>
+          ${ec.folder ? '<button id="ex_auto_folder" class="btn btn-xs" title="첫 이미지 폴더로 자동 지정">자동</button>' : ''}
+        </div>
+        <div class="field-row">
           <label>파일 형식</label>
           <select id="ex_fmt" class="select-input">
             <option value="jpg" ${ec.format === 'jpg' ? 'selected' : ''}>JPG (블로그·리뷰 추천)</option>
@@ -2065,6 +2076,7 @@ function renderRightTab() {
           <input type="text" id="ex_suf" class="text-input" value="${escapeAttr(ec.suffix)}" placeholder="_pico" />
         </div>
         <label class="check-row"><input type="checkbox" id="ex_exif" ${ec.stripExif ? 'checked' : ''} /> EXIF/GPS 개인정보 제거</label>
+        <label class="check-row check-danger" title="내보내기 저장 완료 후 원본 파일을 Windows 휴지통으로 이동합니다."><input type="checkbox" id="ex_del_orig" ${ec.deleteOriginal ? 'checked' : ''} /> 내보내기 후 원본 사진 제거 <span class="muted-xs">(휴지통)</span></label>
         <div class="btn-grid-2 mt-8">
           <button id="ex_save_one" class="btn btn-primary-soft">현재 사진 저장</button>
           <button id="ex_open_batch" class="btn btn-accent">일괄 내보내기…</button>
@@ -2100,6 +2112,16 @@ function renderRightTab() {
     });
     tabBody.querySelector('#wm_tile').onchange = (e) => { wm.tile = e.target.checked; drawOverlay(); };
 
+    tabBody.querySelector('#ex_pick_folder').onclick = async () => {
+      const f = await callHost('chooseExportFolder');
+      if (f) { ec.folder = f; renderRightTab(); }
+    };
+    const exAuto = tabBody.querySelector('#ex_auto_folder');
+    if (exAuto) exAuto.onclick = async () => {
+      await callHost('clearExportFolder');
+      ec.folder = '';
+      renderRightTab();
+    };
     tabBody.querySelector('#ex_fmt').onchange = (e) => { ec.format = e.target.value; renderRightTab(); };
     bindSlider(tabBody, 'ex_q', (v) => Math.round(v) + '%', (v) => { ec.quality = v; }, () => {});
     tabBody.querySelector('#ex_rm').onchange = (e) => { ec.resizeMode = e.target.value; renderRightTab(); };
@@ -2109,6 +2131,7 @@ function renderRightTab() {
     if (mk) mk.onchange = () => { ec.maxKb = Math.max(0, parseInt(mk.value, 10) || 0); };
     tabBody.querySelector('#ex_suf').onchange = (e) => { ec.suffix = e.target.value; };
     tabBody.querySelector('#ex_exif').onchange = (e) => { ec.stripExif = e.target.checked; };
+    tabBody.querySelector('#ex_del_orig').onchange = (e) => { ec.deleteOriginal = e.target.checked; };
     tabBody.querySelector('#ex_save_one').onclick = () => exportPhotos([getActivePhoto()].filter(Boolean));
     tabBody.querySelector('#ex_open_batch').onclick = openExportModal;
   }
@@ -2172,10 +2195,21 @@ async function copyActiveToClipboard() {
   }
 }
 
+function getDefaultAutoExportFolder() {
+  if (state.photos.length > 0 && state.photos[0].dir) return state.photos[0].dir;
+  const active = getActivePhoto();
+  if (active && active.dir) return active.dir;
+  return state.lastOpenFolder || '';
+}
+
+function getEffectiveExportFolder() {
+  return state.exportCfg.folder || getDefaultAutoExportFolder();
+}
+
 async function exportPhotos(list, progressCb = null) {
   if (!list || list.length === 0) { showToast('내보낼 사진이 없습니다.'); return; }
   const ec = state.exportCfg;
-  let folder = ec.folder;
+  let folder = getEffectiveExportFolder();
   if (!folder) {
     folder = await callHost('chooseExportFolder');
     if (!folder) return;
@@ -2184,25 +2218,32 @@ async function exportPhotos(list, progressCb = null) {
 
   setBusy(true, `내보내는 중 (0/${list.length})…`);
   let done = 0;
+  const deletedIds = [];
+  let overwroteCount = 0;
   try {
     for (const p of list) {
       const base = p.name.replace(/\.[^.]+$/, '');
       const ext = ec.format === 'png' ? '.png' : ec.format === 'webp' ? '.webp' : '.jpg';
       const fileName = `${base}${ec.suffix || ''}${ext}`;
       const dataUrl = await renderPhotoToDataUrl(p, ec.format, ec.quality, ec.resizeMode, ec.resizeValue);
-      await callHost('saveExportedImage', {
+      const res = await callHost('saveExportedImage', {
         folder,
         fileName,
         format: ec.format,
         quality: ec.quality,
         maxKb: ec.maxKb,
         stripExif: ec.stripExif,
+        photoId: p.id,
+        deleteOriginal: !!ec.deleteOriginal,
         dataUrl
       });
+      if (res && res.deletedOriginal) deletedIds.push(p.id);
+      if (res && res.overwroteOriginal) overwroteCount++;
       done++;
       $('busyText').textContent = `내보내는 중 (${done}/${list.length})…`;
       if (progressCb) progressCb(done, list.length);
     }
+    if (deletedIds.length > 0) removePhotosByIds(deletedIds, true);
     await callHost('saveSettings', {
       watermarkText: state.watermark.text,
       exportFormat: ec.format,
@@ -2213,7 +2254,13 @@ async function exportPhotos(list, progressCb = null) {
       exportStripExif: ec.stripExif,
       exportSuffix: ec.suffix
     });
-    showToast(`${done}장 내보내기 완료!`, 3000);
+    if (deletedIds.length > 0) {
+      showToast(`${done}장 내보내기 완료! (원본 ${deletedIds.length}장 휴지통 이동)`, 3500);
+    } else if (ec.deleteOriginal && overwroteCount > 0) {
+      showToast(`${done}장 내보내기 완료! (동일 파일 덮어쓰기)`, 3500);
+    } else {
+      showToast(`${done}장 내보내기 완료!`, 3000);
+    }
     callHost('openInExplorer', { path: folder });
   } catch (err) {
     showToast('내보내기 오류: ' + err.message, 3500);
@@ -2225,6 +2272,7 @@ async function exportPhotos(list, progressCb = null) {
 function openExportModal() {
   if (!state.photos.length) { showToast('먼저 사진을 열어주세요.'); return; }
   const ec = state.exportCfg;
+  const effFolder = getEffectiveExportFolder();
   const selCnt = state.photos.filter((p) => p.selected).length;
   const favCnt = state.photos.filter((p) => p.fav).length;
   const body = $('exportModalBody');
@@ -2240,8 +2288,9 @@ function openExportModal() {
     </div>
     <div class="field-row">
       <label>저장 폴더</label>
-      <input type="text" id="em_folder" class="text-input" value="${escapeAttr(ec.folder)}" readonly placeholder="내보내기 시작 시 폴더 선택" />
+      <input type="text" id="em_folder" class="text-input" value="${escapeAttr(effFolder)}" title="${escapeAttr(effFolder)}" readonly placeholder="첫 이미지 폴더로 자동 지정" />
       <button id="em_pick" class="btn btn-xs">변경</button>
+      <button id="em_auto" class="btn btn-xs ${ec.folder ? '' : 'hidden'}" title="첫 이미지 폴더로 자동 지정">자동</button>
     </div>
     <div class="field-row">
       <label>형식 / 품질</label>
@@ -2257,6 +2306,9 @@ function openExportModal() {
       <input type="number" id="em_maxkb" class="text-input" value="${ec.maxKb}" min="0" max="20000" />
       <span class="muted-xs">0 = 무제한</span>
     </div>
+    <label class="check-row check-danger" style="margin-top:8px" title="내보내기 저장 완료 후 원본 파일을 Windows 휴지통으로 이동합니다.">
+      <input type="checkbox" id="em_del_orig" ${ec.deleteOriginal ? 'checked' : ''} /> 내보내기 후 원본 사진 제거 <span class="muted-xs">(휴지통으로 이동)</span>
+    </label>
     <div class="progress-bar hidden" id="em_prog_wrap"><div class="progress-fill" id="em_prog"></div></div>
     <div class="btn-grid-2 mt-12">
       <button id="em_cancel" class="btn">취소</button>
@@ -2267,13 +2319,35 @@ function openExportModal() {
 
   body.querySelector('#em_pick').onclick = async () => {
     const f = await callHost('chooseExportFolder');
-    if (f) { ec.folder = f; body.querySelector('#em_folder').value = f; }
+    if (f) {
+      ec.folder = f;
+      const inp = body.querySelector('#em_folder');
+      inp.value = f;
+      inp.title = f;
+      body.querySelector('#em_auto').classList.remove('hidden');
+      if (state.activeTab === 'export') renderRightTab();
+    }
+  };
+  body.querySelector('#em_auto').onclick = async () => {
+    await callHost('clearExportFolder');
+    ec.folder = '';
+    const autoF = getEffectiveExportFolder();
+    const inp = body.querySelector('#em_folder');
+    inp.value = autoF;
+    inp.title = autoF;
+    body.querySelector('#em_auto').classList.add('hidden');
+    if (state.activeTab === 'export') renderRightTab();
+  };
+  body.querySelector('#em_del_orig').onchange = (e) => {
+    ec.deleteOriginal = e.target.checked;
+    if (state.activeTab === 'export') renderRightTab();
   };
   body.querySelector('#em_cancel').onclick = () => $('exportModal').classList.add('hidden');
   body.querySelector('#em_start').onclick = async () => {
     ec.format = body.querySelector('#em_fmt').value;
     ec.quality = parseInt(body.querySelector('#em_q').value, 10) || 90;
     ec.maxKb = parseInt(body.querySelector('#em_maxkb').value, 10) || 0;
+    ec.deleteOriginal = body.querySelector('#em_del_orig').checked;
     const sc = body.querySelector('#em_scope').value;
     let list = [];
     if (sc === 'current') list = [getActivePhoto()].filter(Boolean);
@@ -2614,6 +2688,7 @@ async function runSelfTestIfRequested(info) {
     $('versionBadge').textContent = 'v' + info.version;
     $('btnFooterLink').textContent = `Made by ${info.author} · v${info.version}`;
     if (info.settings) {
+      state.lastOpenFolder = info.settings.LastOpenFolder || '';
       state.watermark.text = info.settings.WatermarkText || 'blog.naver.com/10hsb04';
       state.exportCfg.format = info.settings.ExportFormat || 'jpg';
       state.exportCfg.quality = info.settings.ExportQuality || 90;
@@ -2666,6 +2741,90 @@ async function runSelfTestIfRequested(info) {
           state.watermark.fontSize = 42;
           state.activeTab = 'export';
           syncTabButtons(); syncCompareUi(); renderRightTab(); renderNow(true);
+          $('toast').classList.add('hidden');
+        } else if (info.showcaseScene === 'advanced_develop') {
+          const pr = BUILTIN_PRESETS.find((x) => x.id === 'builtin_warm_cafe');
+          if (pr) p.edit = applyPresetPatch(p.edit, pr.patch);
+          p.edit.curves.rgb = [[0, 0], [0.25, 0.21], [0.75, 0.79], [1, 1]];
+          p.edit.hsl.orange = [-4, 18, 8];
+          p.edit.grading.shadows = { hue: 215, sat: 16, lum: -4 };
+          p.edit.grading.highlights = { hue: 38, sat: 18, lum: 4 };
+          state.hslChannel = 'orange';
+          state.accOpen = { basic: false, curve: true, hsl: true, grading: true, detail: false };
+          state.activeTab = 'develop';
+          state.compareMode = 'after';
+          syncTabButtons(); syncCompareUi(); renderRightTab(); renderNow(true);
+          tabBody.scrollTop = 90;
+          $('toast').classList.add('hidden');
+        } else if (info.showcaseScene === 'myfilter') {
+          const mc = document.createElement('canvas');
+          mc.width = 128; mc.height = 84;
+          const mctx = mc.getContext('2d');
+          const grad = mctx.createLinearGradient(0, 0, 128, 84);
+          grad.addColorStop(0.0, '#3b1f47');
+          grad.addColorStop(0.38, '#d95f43');
+          grad.addColorStop(0.72, '#f5a64a');
+          grad.addColorStop(1.0, '#ffe299');
+          mctx.fillStyle = grad;
+          mctx.fillRect(0, 0, 128, 84);
+          const sun = mctx.createRadialGradient(92, 34, 4, 92, 34, 34);
+          sun.addColorStop(0, 'rgba(255,248,210,0.95)');
+          sun.addColorStop(1, 'rgba(245,150,70,0)');
+          mctx.fillStyle = sun;
+          mctx.fillRect(0, 0, 128, 84);
+          const imgData = mctx.getImageData(0, 0, 128, 84);
+          const thumbDataUrl = mc.toDataURL('image/jpeg', 0.8);
+          const profile = extractMyFilterProfile(imgData, '노을 감성', thumbDataUrl);
+          state.myFilters.unshift(profile);
+          p.edit.myFilterId = profile.id;
+          p.edit.myFilterStrength = 75;
+          applyActiveMyFilterLut(p);
+          updateMyFilterStrengthUi();
+          renderLeftSidebar();
+          state.activeTab = 'filter';
+          state.compareMode = 'split';
+          state.splitPos = 0.45;
+          syncTabButtons(); syncCompareUi(); renderRightTab(); renderNow(true);
+          $('toast').classList.add('hidden');
+        } else if (info.showcaseScene === 'crop') {
+          applyAspectCrop(p, '1:1');
+          p.edit.crop.straighten = 1.5;
+          state.activeTab = 'crop';
+          syncTabButtons(); syncCompareUi(); renderRightTab(); renderNow(true);
+          drawOverlay();
+          $('toast').classList.add('hidden');
+        } else if (info.showcaseScene === 'mosaic') {
+          const sz = getMaskWorkingSize(p);
+          const m = createDefaultMaskLayer('TV 모자이크');
+          m.effect = 'mosaic';
+          m.mosaicSize = 20;
+          m.feather = 0;
+          m.buffer = createMaskBuffer(sz.w, sz.h, 0);
+          applyShapeSelection(m.buffer, 'rect', sz.w * 0.64, sz.h * 0.19, sz.w * 0.99, sz.h * 0.48, false, 0);
+          p.masks.push(m);
+          state.activeMaskId = m.id;
+          if (state.photos[0]) { state.photos[0].fav = true; state.photos[0].selected = true; }
+          if (state.photos[1]) { state.photos[1].fav = true; state.photos[1].selected = true; }
+          state.activeTab = 'mask';
+          state.showMaskOverlay = false;
+          syncTabButtons(); syncCompareUi(); renderRightTab(); renderFilmstrip(); renderNow(true);
+          $('toast').classList.add('hidden');
+        } else if (info.showcaseScene === 'batch_mosaic') {
+          const sz = getMaskWorkingSize(p);
+          const m = createDefaultMaskLayer('TV 모자이크');
+          m.effect = 'mosaic';
+          m.mosaicSize = 18;
+          m.feather = 0;
+          m.buffer = createMaskBuffer(sz.w, sz.h, 0);
+          applyShapeSelection(m.buffer, 'rect', sz.w * 0.64, sz.h * 0.20, sz.w * 0.99, sz.h * 0.48, false, 0);
+          p.masks.push(m);
+          state.activeMaskId = m.id;
+          if (state.photos[0]) { state.photos[0].fav = true; state.photos[0].selected = true; }
+          if (state.photos[1]) { state.photos[1].fav = true; state.photos[1].selected = true; }
+          state.exportCfg.maxKb = 500;
+          state.activeTab = 'mask';
+          syncTabButtons(); syncCompareUi(); renderRightTab(); renderFilmstrip(); renderNow(true);
+          openExportModal();
           $('toast').classList.add('hidden');
         }
       }

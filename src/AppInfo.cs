@@ -21,7 +21,7 @@ namespace PicoRoom
         public const string Name = "PicoRoom";
 
         /// <summary>현재 버전. 새 버전을 낼 때마다 올려주세요. (예: 1.0.0 → 1.0.1)</summary>
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         /// <summary>만든 사람 (정보 화면 / 하단 푸터에 표시)</summary>
         public const string Author = "bONg";

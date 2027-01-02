@@ -115,6 +115,7 @@ namespace PicoRoom
             {
                 id = e.Id,
                 name = e.Name,
+                dir = Path.GetDirectoryName(e.Path) ?? "",
                 ext = (Path.GetExtension(e.Name) ?? "").TrimStart('.').ToUpperInvariant(),
                 isRaw = e.Meta != null && e.Meta.isRaw,
                 width = e.Meta != null ? e.Meta.width : 0,
@@ -285,6 +286,10 @@ namespace PicoRoom
             {
                 case "getAppInfo":
                 {
+                    if (!string.IsNullOrEmpty(_settings.LastExportFolder) && !Directory.Exists(_settings.LastExportFolder))
+                    {
+                        _settings.LastExportFolder = "";
+                    }
                     var initialDtos = _initialPaths.Length > 0 ? RegisterPaths(_initialPaths) : new List<object>();
                     return new
                     {
@@ -421,6 +426,13 @@ namespace PicoRoom
                     return f;
                 }
 
+                case "clearExportFolder":
+                {
+                    _settings.LastExportFolder = "";
+                    _settings.Save();
+                    return true;
+                }
+
                 case "saveExportedImage":
                 {
                     string folder = GetStr(p, "folder");
@@ -430,12 +442,23 @@ namespace PicoRoom
                     int maxKb = GetInt(p, "maxKb", 0);
                     bool stripExif = GetBool(p, "stripExif", true);
                     string dataUrl = GetStr(p, "dataUrl");
+                    string photoId = GetStr(p, "photoId");
+                    bool deleteOriginal = GetBool(p, "deleteOriginal", false);
+
+                    PhotoEntry origEntry = null;
+                    if (!string.IsNullOrEmpty(photoId))
+                    {
+                        lock (_lock) { _photos.TryGetValue(photoId, out origEntry); }
+                    }
 
                     if (string.IsNullOrEmpty(folder))
                     {
-                        folder = string.IsNullOrEmpty(_settings.LastExportFolder)
-                            ? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
-                            : _settings.LastExportFolder;
+                        if (!string.IsNullOrEmpty(_settings.LastExportFolder) && Directory.Exists(_settings.LastExportFolder))
+                            folder = _settings.LastExportFolder;
+                        else if (origEntry != null && !string.IsNullOrEmpty(origEntry.Path))
+                            folder = Path.GetDirectoryName(origEntry.Path);
+                        else
+                            folder = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
                     }
                     PortablePaths.EnsureDir(folder);
                     fileName = SanitizeFileName(fileName);
@@ -445,7 +468,28 @@ namespace PicoRoom
                     byte[] finalBytes = EncodeForExport(rawBytes, format, quality, maxKb, stripExif);
                     File.WriteAllBytes(outPath, finalBytes);
 
-                    return new { path = outPath, sizeBytes = finalBytes.Length };
+                    bool deletedOriginal = false;
+                    bool overwroteOriginal = false;
+                    if (deleteOriginal && origEntry != null && !string.IsNullOrEmpty(origEntry.Path) &&
+                        File.Exists(outPath) && new FileInfo(outPath).Length > 0 && File.Exists(origEntry.Path))
+                    {
+                        string fullOut = Path.GetFullPath(outPath);
+                        string fullOrig = Path.GetFullPath(origEntry.Path);
+                        if (string.Equals(fullOut, fullOrig, StringComparison.OrdinalIgnoreCase))
+                        {
+                            overwroteOriginal = true;
+                        }
+                        else
+                        {
+                            if (MoveFileToRecycleBin(origEntry.Path))
+                            {
+                                deletedOriginal = true;
+                                lock (_lock) { _photos.Remove(photoId); }
+                            }
+                        }
+                    }
+
+                    return new { path = outPath, sizeBytes = finalBytes.Length, deletedOriginal, overwroteOriginal };
                 }
 
                 case "copyImageToClipboard":
@@ -570,6 +614,57 @@ namespace PicoRoom
 
                 default:
                     throw new InvalidOperationException("Unknown action: " + action);
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCT
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string pFrom;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string lpszProgressTitle;
+        }
+
+        private const uint FO_DELETE = 0x0003;
+        private const ushort FOF_SILENT = 0x0004;
+        private const ushort FOF_NOCONFIRMATION = 0x0010;
+        private const ushort FOF_ALLOWUNDO = 0x0040;
+        private const ushort FOF_NOERRORUI = 0x0400;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+
+        /// <summary>
+        /// Moves an existing file to the Windows Recycle Bin safely.
+        /// </summary>
+        public static bool MoveFileToRecycleBin(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+                var op = new SHFILEOPSTRUCT
+                {
+                    wFunc = FO_DELETE,
+                    pFrom = Path.GetFullPath(path) + "\0\0",
+                    pTo = null,
+                    fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI)
+                };
+                int rc = SHFileOperation(ref op);
+                return rc == 0 && !op.fAnyOperationsAborted && !File.Exists(path);
+            }
+            catch (Exception ex)
+            {
+                PortablePaths.LogError("MoveFileToRecycleBin", ex);
+                return false;
             }
         }
 

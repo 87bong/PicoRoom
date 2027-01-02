@@ -5,7 +5,7 @@ Windows 10/11 기본 내장 `.NET Framework 4.8` + `WebView2` + `WebGL2` GPU 셰
 
 - **만든이 블로그:** [bONg 블로그](https://blog.naver.com/10hsb04)
 - **공식 소개글:** [네이버 블로그 소개글](https://blog.naver.com/10hsb04/224539323425)
-- **다운로드:** [GitHub Releases v1.0.0](https://github.com/87bong/PicoRoom/releases/tag/v1.0.0)
+- **다운로드:** [GitHub Releases (최신 버전)](https://github.com/87bong/PicoRoom/releases/latest)
 - **GitHub 저장소:** [87bong/PicoRoom](https://github.com/87bong/PicoRoom)
 
 ---
